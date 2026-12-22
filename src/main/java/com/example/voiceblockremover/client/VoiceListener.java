@@ -15,13 +15,18 @@ import javax.sound.sampled.DataLine;
 import javax.sound.sampled.TargetDataLine;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class VoiceListener {
     private static final float SAMPLE_RATE = 16000.0f;
+    private static final long COOLDOWN_MS = 3000L;
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
+    private static final Map<Identifier, Long> LAST_TRIGGERED = new HashMap<>();
     private static Thread workerThread;
     private static Model model;
+    private static String lastPartial = "";
 
     public static void toggle() {
         if (RUNNING.get()) {
@@ -50,7 +55,7 @@ public class VoiceListener {
         workerThread = new Thread(() -> runLoop(modelPath), "VoiceBlockRemover-Mic");
         workerThread.setDaemon(true);
         workerThread.start();
-        sendClientMessage("§a[VoiceBlockRemover] §fМикрофон §aВКЛЮЧЁН§f. Назови любой блок!");
+        sendClientMessage("§a[VoiceBlockRemover] §fМикрофон §aВКЛЮЧЁН§f. Назови любой блок по-русски!");
     }
 
     public static void stop() {
@@ -78,13 +83,20 @@ public class VoiceListener {
             line.start();
 
             try (Recognizer recognizer = new Recognizer(model, SAMPLE_RATE)) {
-                byte[] buffer = new byte[4096];
+                byte[] buffer = new byte[2048];
                 while (RUNNING.get()) {
                     int nbytes = line.read(buffer, 0, buffer.length);
                     if (nbytes < 0) continue;
 
                     if (recognizer.acceptWaveForm(buffer, nbytes)) {
-                        handleResult(recognizer.getResult());
+                        lastPartial = "";
+                        handleJson(recognizer.getResult(), "text");
+                    } else {
+                        String partial = extractField(recognizer.getPartialResult(), "partial");
+                        if (!partial.isEmpty() && !partial.equals(lastPartial)) {
+                            lastPartial = partial;
+                            handleSpokenText(partial);
+                        }
                     }
                 }
             }
@@ -100,27 +112,51 @@ public class VoiceListener {
         }
     }
 
-    private static void handleResult(String json) {
+    private static void handleJson(String json, String field) {
+        String text = extractField(json, field);
+        if (!text.isEmpty()) {
+            handleSpokenText(text);
+        }
+    }
+
+    private static String extractField(String json, String field) {
         try {
             JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
-            String text = obj.has("text") ? obj.get("text").getAsString().trim() : "";
-            if (text.isEmpty()) return;
-
-            Identifier match = RussianBlockDictionary.findMatch(text);
-            if (match != null) {
-                MinecraftClient mc = MinecraftClient.getInstance();
-                mc.execute(() -> {
-                    if (mc.player != null && mc.player.networkHandler != null) {
-                        mc.player.sendMessage(
-                                Text.literal("§e[Микрофон] §fУслышано: §a«" + text + "» §f→ удаляю §c" + match),
-                                true
-                        );
-                        mc.player.networkHandler.sendChatCommand("vb remove " + match);
-                    }
-                });
-            }
+            return obj.has(field) ? obj.get(field).getAsString().trim() : "";
         } catch (Exception ignored) {
+            return "";
         }
+    }
+
+    private static void handleSpokenText(String text) {
+        Identifier match = RussianBlockDictionary.findMatch(text);
+        MinecraftClient mc = MinecraftClient.getInstance();
+
+        if (match == null) {
+            mc.execute(() -> {
+                if (mc.player != null) {
+                    mc.player.sendMessage(Text.literal("§7[Микрофон]: «" + text + "»"), true);
+                }
+            });
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        Long last = LAST_TRIGGERED.get(match);
+        if (last != null && now - last < COOLDOWN_MS) {
+            return;
+        }
+        LAST_TRIGGERED.put(match, now);
+
+        mc.execute(() -> {
+            if (mc.player != null && mc.player.networkHandler != null) {
+                mc.player.sendMessage(
+                        Text.literal("§e[Микрофон] §f«" + text + "» → удаляю §c" + match),
+                        true
+                );
+                mc.player.networkHandler.sendChatCommand("vb remove " + match);
+            }
+        });
     }
 
     private static void sendClientMessage(String msg) {
