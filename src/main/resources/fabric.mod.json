@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "voiceblockremover",
+  "version": "${version}",
+  "name": "Voice Block Remover",
+  "description": "Turns on your microphone and removes any spoken block in a 256x256+ area from bottom to top of the current world.",
+  "authors": ["Player"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.example.voiceblockremover.VoiceBlockRemoverMod"
+    ],
+    "client": [
+      "com.example.voiceblockremover.client.VoiceBlockRemoverClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.14",
+    "minecraft": "~1.21.6",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
