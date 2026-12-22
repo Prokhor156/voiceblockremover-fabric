@@ -13,6 +13,8 @@ import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.DataLine;
 import javax.sound.sampled.TargetDataLine;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -22,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class VoiceListener {
     private static final float SAMPLE_RATE = 16000.0f;
     private static final long COOLDOWN_MS = 3000L;
+    private static final Charset CP1251 = Charset.forName("windows-1251");
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
     private static final Map<Identifier, Long> LAST_TRIGGERED = new HashMap<>();
     private static Thread workerThread;
@@ -122,10 +125,27 @@ public class VoiceListener {
     private static String extractField(String json, String field) {
         try {
             JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
-            return obj.has(field) ? obj.get(field).getAsString().trim() : "";
+            String raw = obj.has(field) ? obj.get(field).getAsString().trim() : "";
+            return fixEncoding(raw);
         } catch (Exception ignored) {
             return "";
         }
+    }
+
+    private static String fixEncoding(String text) {
+        if (text == null || text.isEmpty()) return "";
+        // На Windows Vosk/JNA часто читает UTF-8 как windows-1251
+        if (text.contains("Р") || text.contains("С")) {
+            try {
+                byte[] rawBytes = text.getBytes(CP1251);
+                String fixed = new String(rawBytes, StandardCharsets.UTF_8);
+                if (!fixed.contains("\uFFFD")) {
+                    return fixed;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return text;
     }
 
     private static void handleSpokenText(String text) {
